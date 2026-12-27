@@ -30,10 +30,18 @@ static juce::AudioProcessorValueTreeState::ParameterLayout layout(){
     for(auto* m:kModules) l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{juce::String(m)+"_on",1},juce::String(m)+" on",true));
     forEachParam(d,[&](const juce::String& id,float& v,float lo,float hi){
         l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id,1},id,juce::NormalisableRange<float>(lo,hi),v)); });
+    for(auto* id:{"in_gain","out_gain"}) l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id,1},id,juce::NormalisableRange<float>(-24,24),0.0f));
     return l;
 }
 
+struct UiData {
+    std::atomic<float> inPk{0},outPk{0},grStrip{0},grDe1{0},grDe2{0};
+    juce::ValueTree ab[2],clip; int cur=0;
+};
+#include "Editor.h"
+
 struct WtrVocal : juce::AudioProcessor {
+    UiData ui; float inG=1,outG=1;
     juce::AudioProcessorValueTreeState state{*this,nullptr,"WTRVOCAL",layout()};
     wtr::Chain chain; wtr::Params params;
     std::vector<std::atomic<float>*> raw; std::vector<float> last;
@@ -70,13 +78,20 @@ struct WtrVocal : juce::AudioProcessor {
     void processBlock(juce::AudioBuffer<float>& buf,juce::MidiBuffer&) override {
         juce::ScopedNoDenormals nd; pull();
         const int n=juce::jmin(2,buf.getNumChannels()); float s[2]={};
+        const float ig=juce::Decibels::decibelsToGain(state.getRawParameterValue("in_gain")->load());
+        const float og=juce::Decibels::decibelsToGain(state.getRawParameterValue("out_gain")->load());
+        buf.applyGainRamp(0,buf.getNumSamples(),inG,ig); inG=ig;
+        ui.inPk=juce::jmax(ui.inPk.load(),buf.getMagnitude(0,buf.getNumSamples()));
         for(int i=0;i<buf.getNumSamples();++i){
             for(int c=0;c<n;++c) s[c]=buf.getSample(c,i);
             chain.process(s,n);
             for(int c=0;c<n;++c) buf.setSample(c,i,s[c]);
         }
+        buf.applyGainRamp(0,buf.getNumSamples(),outG,og); outG=og;
+        ui.outPk=juce::jmax(ui.outPk.load(),buf.getMagnitude(0,buf.getNumSamples()));
+        ui.grStrip=chain.stripGr(); ui.grDe1=chain.deGr(0); ui.grDe2=chain.deGr(1);
     }
-    juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor(*this); }
+    juce::AudioProcessorEditor* createEditor() override { return new WtrEditor(*this,state,ui); }
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "WTR VOCAL"; }
     bool acceptsMidi() const override { return false; }

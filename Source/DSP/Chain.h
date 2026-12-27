@@ -88,6 +88,8 @@ class Chain {
     Biquad lc[4],hc2,sHp,sLp,sEq[4]; OnePole sHp1,hc1; DynBand e1[4],e2[2];
     Comp sst,opto,sslC,rvox; DeEsser de[2]; Env gateEnv;
 public:
+    float stripGr() const { return p.on[1]?sst.grDb+opto.grDb:0; }
+    float deGr(int i) const { return p.on[4+i]?de[i].grDb:0; }
     void prepare(double s){ *this=Chain(); sr=s; update(p); }
     void update(const Params& np){
         p=np;
